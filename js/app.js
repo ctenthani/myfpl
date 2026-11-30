@@ -4574,6 +4574,12 @@ window.addEventListener("error", (ev) => {
 init();
 
 
+function lineupUpgrade(){
+  if(squad.length!==15||!window.MyFPLModel)return 0;
+  try{const best=window.MyFPLModel.bestLineup(squad,p=>p.xp),current=squad.filter(p=>startingIds.includes(p.id)),cap=current.find(p=>p.id===captainId);
+    return Math.max(0,best.total+Math.max(...best.xi.map(p=>p.xp))-current.reduce((sum,p)=>sum+p.xp,0)-(cap?.xp||0));
+  }catch{return 0;}
+}
 function renderWeeklyStrip() {
   const remaining=document.getElementById('mTransfers');if(remaining)remaining.textContent=String(Number(document.getElementById('missionFt')?.value ?? 0));
   const title = $("wsTitle");
@@ -4607,12 +4613,14 @@ function renderWeeklyStrip() {
     title.textContent = "GW " + gw + " · Hold";
     $("wsWhy").textContent = "No transfer beats holding under your style and bank. Suggestions only — confirm on official FPL.";
     $("wsTransfer").textContent = "Transfer: hold";
+    const upgrade=lineupUpgrade();if(upgrade>=0.5)$('wsWhy').textContent='Hold transfers. A better XI is available: +'+upgrade.toFixed(1)+' projected points. Apply lineup, then confirm on official FPL.';
   } else {
     const m = sug.moves[0];
     title.textContent = "GW " + gw + " · " + m.out.web_name + " → " + m.inn.web_name;
     $("wsWhy").textContent = transferWhyLine(sug);
     $("wsTransfer").textContent = "Transfer: " + m.out.web_name + " → " + m.inn.web_name + (sug.moves.length > 1 ? " +" + (sug.moves.length-1) : "");
   }
+  if($('wsApplyBtn'))$('wsApplyBtn').textContent=sug?'Apply suggestion':'Apply lineup';
   $("wsCap").textContent = "Captain: " + (cap ? cap.web_name : "—");
   $("wsChip").textContent = chipTxt;
 }
@@ -4625,7 +4633,7 @@ on("wsHoldBtn", "click", () => {
 });
 on("wsApplyBtn", "click", () => {
   const sug = window.__weekSug;
-  if (!sug) { setStatus("Nothing to apply — hold"); return; }
+  if (!sug) { $("optimiseBtn")?.click(); return; }
   if (typeof applyTransferSuggestion === "function") {
     applySuggestedTransfer(sug);
   }
