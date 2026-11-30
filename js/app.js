@@ -171,7 +171,8 @@ function restoreTeamIdInput() {
   try {
     const u = new URL(location.href);
     const fromUrl = parseInt(u.searchParams.get("team"), 10);
-    if (fromUrl > 0) {
+    if (fromUrl > 0 && !input.dataset.urlTeamRestored) {
+      input.dataset.urlTeamRestored='1';
       input.value = fromUrl;
       rememberTeamId(fromUrl);
       return fromUrl;
@@ -377,6 +378,8 @@ function updatePlanUI() {
 
 
 let bootstrap = null;
+let officialDataAt=0,refreshInProgress=false,refreshAgain=false;
+const recentSquadHistory=new Map();
 let players = [];
 let fixtures = [];
 let teamsMap = {};
@@ -431,7 +434,7 @@ const DEFAULT_SQUAD_IDS = {
 
 async function fetchJson(path) {
   const url = API + encodeURIComponent(path);
-  const r = await fetch(url);
+  const r = await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(20000)});
   if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
   return r.json();
 }
@@ -444,13 +447,14 @@ async function loadBootstrap(force = false) {
   if (!bootstrap || !bootstrap.elements) {
     throw new Error("Bootstrap data missing elements");
   }
+  officialDataAt=Date.now();
 }
 
 async function loadFixtures() {
   try {
     fixtures = await fetchJson("fixtures/");
   } catch (_) {
-    fixtures = [];
+    throw new Error("Official fixtures could not load. Refresh before using advice.");
   }
 }
 
@@ -633,45 +637,9 @@ function optimiseLineup() {
   if (!squad || squad.length < 11) {
     return { error: "Need at least 11 players in your squad first. Load a Team ID or use Edit team." };
   }
-  const byPos = { GKP: [], DEF: [], MID: [], FWD: [] };
-  squad.forEach(p => {
-    if (byPos[p.position]) byPos[p.position].push(p);
-  });
-  Object.keys(byPos).forEach(k => byPos[k].sort((a, b) => b.xp - a.xp));
-
-  if (byPos.GKP.length < 1) return { error: "Need at least 1 goalkeeper in the squad." };
-
-  const formations = [
-    { DEF: 3, MID: 4, FWD: 3 }, { DEF: 3, MID: 5, FWD: 2 }, { DEF: 4, MID: 4, FWD: 2 },
-    { DEF: 4, MID: 3, FWD: 3 }, { DEF: 5, MID: 3, FWD: 2 }, { DEF: 5, MID: 4, FWD: 1 }, { DEF: 4, MID: 5, FWD: 1 },
-  ];
-  let bestXI = null, bestScore = -1;
-  for (const f of formations) {
-    if (byPos.DEF.length < f.DEF || byPos.MID.length < f.MID || byPos.FWD.length < f.FWD) continue;
-    const xi = [byPos.GKP[0], ...byPos.DEF.slice(0, f.DEF), ...byPos.MID.slice(0, f.MID), ...byPos.FWD.slice(0, f.FWD)];
-    if (xi.length !== 11) continue;
-    const score = xi.reduce((s, p) => s + p.xp, 0) + Math.max(...xi.map(p=>p.xp));
-    if (score > bestScore) { bestScore = score; bestXI = xi; }
-  }
-  if (!bestXI) {
-    // fallback: top XP available under legal min formation
-    bestXI = [byPos.GKP[0]];
-    const rest = [...byPos.DEF, ...byPos.MID, ...byPos.FWD].sort((a, b) => b.xp - a.xp);
-    // ensure min 3 DEF, 2 MID, 1 FWD if possible
-    const pick = { DEF: 0, MID: 0, FWD: 0 };
-    const chosen = [];
-    for (const p of rest) {
-      if (chosen.length >= 10) break;
-      if (p.position === "DEF" && pick.DEF >= 5) continue;
-      if (p.position === "MID" && pick.MID >= 5) continue;
-      if (p.position === "FWD" && pick.FWD >= 3) continue;
-      chosen.push(p); pick[p.position]++;
-    }
-    bestXI = [byPos.GKP[0], ...chosen].slice(0, 11);
-  }
-  if (bestXI.length !== 11) {
-    return { error: "Could not form a valid XI from this squad (check positions)." };
-  }
+  let bestXI;
+  try{bestXI=window.MyFPLModel.bestLineup(squad,p=>p.xp).xi;}
+  catch(error){return {error:error.message};}
   const xiIds = new Set(bestXI.map(p => p.id));
   const bench = squad.filter(p => !xiIds.has(p.id));
   const focusL = squadFocusMode();
@@ -1441,6 +1409,7 @@ async function syncOfficialSellingPrices(teamId = currentTeamId()) {
 }
 
 async function applySuggestedTransfer(sug) {
+  try{await ensureFreshAdvice();}catch(error){setStatus(error.message);return false;}
   if(squadLockedValue && sug.moves.some(m=>!confirmedSellingPrice(m.out))) await syncOfficialSellingPrices();
   const applied=applyTransferSuggestion(sug);
   if(applied) logTransferEvent('applied',sug,'Squad suggestion');
@@ -2515,6 +2484,9 @@ function squadStorageKey(teamId) {
 }
 
 function saveSquadLocal(teamId) {
+  const isDraft=!teamId;
+  if(isDraft&&refreshInProgress)return false;
+  if(!teamId&&window.myfplLoadedTeam&&window.myfplLoadedTeam!==currentTeamId())return false;
   teamId = teamId || currentTeamId() || "anon";
   if (!squad.length) return false;
   enforceValidXI();
@@ -2532,6 +2504,7 @@ function saveSquadLocal(teamId) {
   };
   try {
     localStorage.setItem(squadStorageKey(teamId), JSON.stringify(payload));
+    if(isDraft&&teamId!=='anon')localStorage.setItem('fpl_draft_gw_'+teamId,String(planningGw()));
     // also mirror to anon so refresh without id can recover last edit
     if (teamId !== "anon") localStorage.setItem(squadStorageKey("anon"), JSON.stringify(payload));
     return true;
@@ -2676,7 +2649,30 @@ async function tryLoadUserTeam(teamId) {
   };
 }
 
-async function init(force = false) {
+async function init(force=false){
+  if(refreshInProgress){refreshAgain=true;return;}
+  refreshInProgress=true;
+  try{do{refreshAgain=false;await initialiseTeam(force);}while(refreshAgain);}finally{refreshInProgress=false;}
+}
+async function ensureFreshAdvice(){
+  if(refreshInProgress)throw Error('Team data is refreshing. Try again when it finishes.');
+  if(Date.now()-officialDataAt>300000||window.myfplLoadedTeam!==currentTeamId())await init(true);
+  if(Date.now()-officialDataAt>300000||window.myfplLoadedTeam!==currentTeamId())throw Error('Refresh this Team ID before using advice.');
+}
+async function loadRecentSquadEvidence(){
+  const teamId=currentTeamId(),gw=planningGw();let missing=0;
+  await Promise.all(squad.map(async p=>{try{
+    let cached=recentSquadHistory.get(p.id);
+    if(!cached||Date.now()-cached.at>300000){const data=await fetchJson('element-summary/'+p.id+'/');cached={at:Date.now(),history:data.history||[]};recentSquadHistory.set(p.id,cached);}
+    const rows=cached.history.filter(h=>h.round<gw&&fixtures.some(f=>f.id===h.fixture&&f.finished)).slice(-5);
+    if(teamId!==currentTeamId())return;
+    if(rows.length){p.official.recentMinutes=rows.reduce((sum,h)=>sum+h.minutes,0)/rows.length;p.official.recentDataAt=new Date(cached.at).toISOString();}else missing++;
+  }catch{missing++;}}));
+  if(teamId!==currentTeamId())throw Error('The selected team changed. Refresh it first.');
+  // A report forecast must not override more recent minutes evidence for this squad.
+  window.myfplEvidenceForecast=null;recomputeAllXP();return {missing};
+}
+async function initialiseTeam(force = false) {
   restoreTeamIdInput();
   const rawId = $("teamIdInput") && $("teamIdInput").value;
   const teamId = parseInt(rawId, 10);
@@ -2690,6 +2686,7 @@ async function init(force = false) {
     } catch (e) { setStatus("Error: " + e.message); }
     return;
   }
+  window.myfplLoadedTeam=null;window.myfplEvidenceForecast=null;
   setStatus("Loading official FPL data…");
   loadPlan();
   updatePlanUI();
@@ -2700,6 +2697,7 @@ async function init(force = false) {
     buildPlayers();
     rememberTeamId(teamId);
     let loaded = await tryLoadUserTeam(teamId);
+    if(teamId!==currentTeamId()){refreshAgain=true;return;}
     window.myfplLoadedTeam = loaded && ["api","local"].includes(loaded.source) ? teamId : null;
     if(window.myfplLoadedTeam) await syncOfficialSellingPrices(teamId);
     document.dispatchEvent(new Event("myfpl-team-loaded"));
@@ -4333,7 +4331,10 @@ on("rankOrderBy", "change", async () => {
 });
 on("refreshLiveBtn", "click", () => renderLiveBoard());
 on("rivalScanBtn", "click", () => renderRivalRadar());
-on("optimiseBtn", "click", () => {
+on("optimiseBtn", "click", async () => {
+  const button=$('optimiseBtn');if(button.disabled)return;button.disabled=true;
+  try{await ensureFreshAdvice();setStatus('Checking recent minutes and next-gameweek fixtures…');
+  const coverage=await loadRecentSquadEvidence();
   const r = optimiseLineup();
   if (r && r.error) setStatus(r.error);
   else {
@@ -4342,8 +4343,9 @@ on("optimiseBtn", "click", () => {
     saveSquadLocal();
     renderPitch();
     renderPlayerList();
-    setStatus("Lineup optimised · C/VC set by predicted points · saved");
+    setStatus("Lineup optimised for GW "+planningGw()+" · check and submit on official FPL"+(coverage.missing?' · recent history unavailable for '+coverage.missing+' players':''));
   }
+  }catch(error){setStatus(error.message);}finally{button.disabled=false;}
 });
 on("resetBtn", "click", () => { squad = []; startingIds = []; benchIds = []; captainId = null; viceCaptainId = null; bank = BUDGET; squadLockedValue = false; entryBank = null; renderPitch(); renderPlayerList(); });
 on("teamFilter", "change", () => renderPlayerList());
@@ -4574,6 +4576,9 @@ function renderWeeklyStrip() {
   const title = $("wsTitle");
   if (!title) return;
   const gw = planningGw();
+  if(officialDataAt&& (Date.now()-officialDataAt>300000||window.myfplLoadedTeam!==currentTeamId())){
+    title.textContent='Refresh your team';$('wsWhy').textContent='Latest official data is needed before recommending a lineup.';$('wsTransfer').textContent='Transfer: —';$('wsCap').textContent='Captain: —';$('wsChip').textContent='Chip: —';window.__weekSug=null;return;
+  }
   if (!squad || squad.length < 11) {
     title.textContent = "Enter a Team ID, then Refresh";
     $("wsWhy").textContent = "Suggestions only. You still enter picks on official FPL.";
@@ -4627,3 +4632,6 @@ on("wsApplyBtn", "click", () => {
 function sellingPriceRows() { try { return JSON.parse(localStorage.getItem("fpl_selling_" + currentTeamId()) || "{}"); } catch { return {}; } }
 function confirmedSellingPrice(p) { const row = sellingPriceRows()[p.id]; return !!(row && Number.isFinite(row.price) && row.price > 0 && row.price <= p.price && row.confirmedAt > Date.now() - 86400000); }
 function getSellingPrice(p) { return confirmedSellingPrice(p) ? sellingPriceRows()[p.id].price : p.price; }
+
+setInterval(()=>{if(!document.hidden&&!editMode&&!refreshInProgress&&officialDataAt&&Date.now()-officialDataAt>300000)init(true);},60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!editMode&&officialDataAt&&Date.now()-officialDataAt>300000)init(true);});
