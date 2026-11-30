@@ -2501,6 +2501,7 @@ function saveSquadLocal(teamId) {
     squadLockedValue,
     entryBank,
     savedAt: Date.now(),
+    recentEvidence:Object.fromEntries(squad.filter(p=>p.official?.recentDataAt&&Date.now()-Date.parse(p.official.recentDataAt)<300000).map(p=>[p.id,{minutes:p.official.recentMinutes,at:p.official.recentDataAt}])) ,
   };
   try {
     localStorage.setItem(squadStorageKey(teamId), JSON.stringify(payload));
@@ -2524,6 +2525,8 @@ function loadSquadLocal(teamId) {
     const mapped = data.squadIds.map(id => players.find(p => p.id === id)).filter(Boolean);
     if (mapped.length < 11) return false;
     squad = mapped;
+    for(const p of squad){const row=data.recentEvidence?.[p.id];if(p.official&&row&&Number.isFinite(row.minutes)&&row.minutes>=0&&row.minutes<=90&&Date.now()-Date.parse(row.at)>=0&&Date.now()-Date.parse(row.at)<300000){p.official.recentMinutes=row.minutes;p.official.recentDataAt=row.at;}}
+    recomputeAllXP();
     startingIds = (data.startingIds || []).filter(id => squad.some(p => p.id === id));
     benchIds = (data.benchIds || []).filter(id => squad.some(p => p.id === id));
     // recover missing from squad
