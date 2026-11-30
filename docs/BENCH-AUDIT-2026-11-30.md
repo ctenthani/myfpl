@@ -27,6 +27,7 @@ The open app showed GW8 with an October deadline on 30 November, although a fres
 - Fetch recent squad playing-minute histories before optimisation. Include completed fixtures even while the rest of their gameweek is unfinished; exclude future/unplayed fixtures. Explicitly report unavailable coverage.
 - Use the same legal, captain-aware best-XI selector for Squad and the server planner. Remove the weaker partial-squad fallback.
 - Keep optimised/manual drafts scoped to the team and gameweek so automatic refresh does not silently replace them with prior official lineups. Do not recalculate bank for a lineup-only change.
+- Make Apply lineup work even when transfer advice is Hold. Previously this action returned without improving the XI. A compact projected-upgrade warning highlights useful bench changes without suggesting unnecessary transfers.
 - Require official fixture loading to succeed; do not quietly forecast against an empty fixture list.
 
 The forecast formula was not tuned to these observed bench hauls. Recent outcomes do not justify claiming that a new forecast wins mini-leagues. Transfers, chips and official team submissions remain manager-controlled.
@@ -36,3 +37,5 @@ The forecast formula was not tuned to these observed bench hauls. Recent outcome
 Snapshots and the exhaustive hindsight calculation output are stored in the workspace at `artifacts/myfpl-audit-20261130`. Automated regressions cover stale/mismatched-team blocking, serial refreshes, recent completed-fixture minutes and shared legal lineup selection, alongside existing captaincy, hits, cloud/account isolation, selling-price and payment tests.
 
 Official sources: [team history](https://fantasy.premierleague.com/api/entry/5195954/history/), [GW11 picks](https://fantasy.premierleague.com/api/entry/5195954/event/11/picks/), [GW11 player results](https://fantasy.premierleague.com/api/event/11/live/), [Zampira standings](https://fantasy.premierleague.com/api/leagues-classic/226244/standings/), [gameweek status](https://fantasy.premierleague.com/api/bootstrap-static/).
+
+Release validation: 68 automated checks passed and the public build completed. Live verification loaded GW13 for 5195954, optimised from fresh official squad history and retained the local draft on reload. No official transfers, chips or lineup submissions were made.
