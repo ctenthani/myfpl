@@ -5,21 +5,41 @@ exports.handler = async event => {
     if (!core.sameOrigin(event)) return core.response(403, { error: 'Use the MyFPL app to sign in.' });
     let s;
     if (event.httpMethod === 'GET') {
-      const account = core.session(event);
+      const account = await core.authenticated(event,()=>core.store(),Date.now());
       if (!account) return core.response(200, { signedIn: false, promotion: Date.now() < core.LAUNCH });
       s = core.store();
       const saved = await s.get('user:' + account.sub, { type: 'json' });
       if (!saved) return core.response(200, { signedIn: false });
       const { entitlement } = require('./lib/paypal-core');
       const access = await entitlement(account.sub, s);
-      return core.response(200, { signedIn: true, owner: !!process.env.OWNER_EMAIL && saved.email === process.env.OWNER_EMAIL.trim().toLowerCase(), teams: saved.teams || [], email: saved.email, teamId: saved.teamId, plan: access.plan, paidUntil: access.until || null, promotion: Date.now() < core.LAUNCH });
+      return core.response(200, { signedIn: true, owner: !!process.env.OWNER_EMAIL && saved.email === process.env.OWNER_EMAIL.trim().toLowerCase(), teams: saved.teams || [], email: saved.email, teamId: saved.teamId, plan: access.plan, paidUntil: access.until || null, promotion: Date.now() < core.LAUNCH, hasPassword:!!saved.password, remembered:account.remember!==false }, account.remember!==false && Date.now()-(account.iat||0)>86400000 ? { 'Set-Cookie':core.cookie(core.token(saved.email,saved.teamId,Date.now(),{remember:true,version:saved.authVersion||0,authTime:account.authTime||account.iat||0})) } : {});
     }
     if (event.httpMethod !== 'POST') return core.response(405, { error: 'Method not allowed.' });
     const b = core.body(event);
     if (b.action === 'logout') return core.response(200, { ok: true }, { 'Set-Cookie': core.cookie('') });
     s = core.store();
+    if (b.action === 'passwordLogin') {
+      const email=String(b.email||'').trim().toLowerCase(),password=String(b.password||'');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>120||password.length>128)return core.response(401,{error:'Email or password is incorrect. You can also use an email code.'});
+      const bucket=Math.floor(Date.now()/900000),connection=event.headers?.['x-nf-client-connection-ip']||'unknown';
+      for(const key of ['password-ip:'+core.hash(connection)+':'+bucket,'password-user:'+core.userId(email)+':'+bucket]){const old=await s.getWithMetadata(key,{type:'json'});if((old?.data?.count||0)>=10)return core.response(429,{error:'Too many sign-in attempts. Wait fifteen minutes or use an email code.'});const claimed=await s.setJSON(key,{count:(old?.data?.count||0)+1},old?{onlyIfMatch:old.etag}:{onlyIfNew:true});if(!claimed.modified)return core.response(429,{error:'Another sign-in attempt is being processed. Try again shortly.'});}
+      const saved=await s.get('user:'+core.userId(email),{type:'json'}),valid=core.passwordMatches(password,saved?.password);
+      if(!saved?.password||!valid)return core.response(401,{error:'Email or password is incorrect. You can also use an email code.'});
+      const remember=b.remember!==false;
+      return core.response(200,{ok:true,email:saved.email,teamId:saved.teamId},{'Set-Cookie':core.cookie(core.token(saved.email,saved.teamId,Date.now(),{remember,version:saved.authVersion||0}),remember)});
+    }
+    if(b.action==='setPassword'){
+      const account=await core.authenticated(event,s);if(!account)return core.response(401,{error:'Verify your email or sign in first.'});
+      const old=await s.getWithMetadata('user:'+account.sub,{type:'json'}),saved=old?.data,password=String(b.newPassword||'');
+      if(password.length<4||password.length>128)return core.response(400,{error:'Use a MyFPL password of 4–128 characters.'});
+      const recent=account.authTime && Date.now()-account.authTime<900000;
+      if(!recent&&!(saved.password&&core.passwordMatches(String(b.currentPassword||''),saved.password)))return core.response(403,{error:'Use your current MyFPL password, or verify your email once to set a new password.',verifyEmail:true});
+      const version=Number(saved.authVersion||0)+1,changed=await s.setJSON('user:'+account.sub,{...saved,password:core.passwordHash(password),authVersion:version,passwordChangedAt:new Date().toISOString()}, {onlyIfMatch:old.etag});
+      if(!changed.modified)return core.response(409,{error:'Account changed on another device. Sign in and try again.'});
+      const remember=b.remember!==false;return core.response(200,{ok:true,message:'MyFPL password saved. You can now sign in without an email code.'},{'Set-Cookie':core.cookie(core.token(saved.email,saved.teamId,Date.now(),{remember,version}),remember)});
+    }
     if (b.action === 'saveTeams') {
-      const account = core.session(event);
+      const account = await core.authenticated(event,()=>core.store(),Date.now());
       if (!account) return core.response(401, { error: 'Sign in first.' });
       const saved = await s.getWithMetadata('user:' + account.sub, { type: 'json' });
       if (!process.env.OWNER_EMAIL || saved?.data?.email !== process.env.OWNER_EMAIL.trim().toLowerCase()) return core.response(403, { error: 'Only the verified owner can save multiple teams.' });
@@ -63,9 +83,9 @@ exports.handler = async event => {
       if (!changed.modified) return core.response(409, { error: 'This code is being checked. Try again.' });
       if (!valid) return core.response(401, { error: 'Incorrect code.' });
       const id = core.userId(row.email);
-      const prev = await s.get('user:' + id, { type: 'json' });
-      await s.setJSON('user:' + id, { ...prev, email: row.email, teamId: row.teamId, verifiedAt: new Date().toISOString() });
-      return core.response(200, { ok: true, email: row.email, teamId: row.teamId }, { 'Set-Cookie': core.cookie(core.token(row.email, row.teamId)) });
+      const previous=await s.getWithMetadata('user:'+id,{type:'json'}),prev=previous?.data,verifiedTeam=prev?.teamId||row.teamId;
+      const saved=await s.setJSON('user:' + id, { ...prev, email: row.email, teamId: verifiedTeam, verifiedAt: new Date().toISOString() },previous?{onlyIfMatch:previous.etag}:{onlyIfNew:true});if(!saved.modified)return core.response(409,{error:'Account changed. Request another code and try again.'});
+      return core.response(200, { ok: true, email: row.email, teamId: verifiedTeam }, { 'Set-Cookie': core.cookie(core.token(row.email,verifiedTeam,Date.now(),{remember:b.remember!==false,version:prev?.authVersion||0}),b.remember!==false) });
     }
     return core.response(400, { error: 'Unknown account action.' });
   } catch (error) { return core.response(error.status || 503, { error: error.status ? error.message : 'Account service is temporarily unavailable. Try again shortly.' }); }

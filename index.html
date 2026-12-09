@@ -43,6 +43,7 @@
       <span id="planBadge" class="plan-badge starter" title="Current plan">Starter</span>
       <label class="tid">Team ID <input type="number" id="teamIdInput" value="" placeholder="Team ID" title="Enter Team ID then Refresh" /></label>
       <button id="refreshBtn" class="btn btn-pink">Refresh</button>
+      <button id="accountSettingsBtn" class="btn btn-outline hidden" type="button">Password & sign-in</button>
       <button id="authBtn" class="btn btn-cyan">Sign in</button>
       <label id="ownerTeamSwitchWrap" class="tid hidden">My teams <select id="ownerTeamSwitch" aria-label="Switch saved FPL team"></select></label>
       <button id="installBtn" class="btn btn-outline" type="button">Install App</button>
@@ -519,28 +520,19 @@
       <div id="installGuideBody"></div>
     </div>
   </div>
-  <div id="loginModal" class="chip-modal hidden" role="dialog" aria-modal="true" aria-label="Verify your email">
-    <div class="chip-modal-box" style="max-width:420px">
-      <h3>Sign in</h3>
-      <p class="muted" style="font-size:0.9rem">Verify your email with a one-time code. Paid access is checked on the server and linked to your Team ID. We never ask for your official FPL password.</p>
-      <label style="display:block">Email
-        <input type="email" id="loginEmail" placeholder="you@email.com" required style="width:100%;margin-top:4px;padding:8px;border-radius:8px;border:1px solid var(--border)" />
-      </label>
-      <label style="display:block;margin-top:10px">Team ID
-        <input type="number" id="loginTeamId" placeholder="e.g. 3748215" style="width:100%;margin-top:4px;padding:8px;border-radius:8px;border:1px solid var(--border)" />
-      </label>
-      <label id="loginCodeLabel" class="hidden" style="display:block;margin-top:10px">Email verification code<input id="loginCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="Six-digit code" /></label>
-      <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:0.9rem">
-        <input type="checkbox" id="loginMatchdayEmail" />
-        Email me Matchday digests (captain poll, chip tip, fixtures)
-      </label>
-      <p id="loginMsg" style="margin-top:10px;font-size:0.85rem"></p>
-      <div style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end">
-        <button type="button" class="btn btn-ghost" id="loginCancelBtn">Cancel</button>
-        <button type="button" class="btn btn-blue" id="loginSubmitBtn">Send sign-in code</button>
-      </div>
-    </div>
+  <div id="loginModal" class="chip-modal hidden" role="dialog" aria-modal="true" aria-label="MyFPL sign in">
+    <div class="chip-modal-box signin-box"><h3>Welcome to MyFPL</h3><div class="signin-methods"><button type="button" id="passwordMethod" class="btn btn-blue">Email & password</button><button type="button" id="codeMethod" class="btn btn-outline">Email code</button></div>
+    <form id="myfplLoginForm"><label>Email<input type="email" id="loginEmail" autocomplete="username" required placeholder="you@email.com"></label>
+    <label id="loginPasswordLabel">MyFPL password<input type="password" id="loginPassword" autocomplete="current-password" maxlength="128" required></label>
+    <label id="loginTeamLabel" class="hidden">FPL Team ID<input type="number" id="loginTeamId" min="1" max="100000000" placeholder="e.g. 1932256"></label>
+    <label id="loginCodeLabel" class="hidden">Email verification code<input id="loginCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="Six-digit code"></label>
+    <label class="signin-check"><input type="checkbox" id="loginRemember" checked> Keep me signed in on this device (90 days)</label>
+    <label class="signin-check hidden" id="loginDigestLabel"><input type="checkbox" id="loginMatchdayEmail"> Email me Matchday digests</label>
+    <p class="muted signin-hint" id="loginHint">First visit? Use an email code once to set your MyFPL password. Use a different password from official FPL.</p>
+    <button type="button" id="forgotMyfplPassword" class="btn btn-ghost">Forgot MyFPL password?</button><p id="loginMsg" role="status"></p>
+    <div class="signin-actions"><button type="button" class="btn btn-ghost" id="loginCancelBtn">Cancel</button><button type="submit" class="btn btn-blue" id="loginSubmitBtn">Sign in</button></div></form></div>
   </div>
+  <div id="passwordModal" class="chip-modal hidden" role="dialog" aria-modal="true" aria-label="MyFPL password settings"><div class="chip-modal-box signin-box"><h3>Password & sign-in</h3><p class="muted">Set your MyFPL password for future visits. This does not change your official FPL password.</p><form id="myfplPasswordForm"><label id="currentMyfplPasswordLabel">Current MyFPL password<input type="password" id="currentMyfplPassword" autocomplete="current-password" maxlength="128"></label><label>New MyFPL password<input type="password" id="newMyfplPassword" autocomplete="new-password" minlength="4" maxlength="128" required></label><label>Confirm new password<input type="password" id="confirmMyfplPassword" autocomplete="new-password" minlength="4" maxlength="128" required></label><label class="signin-check"><input type="checkbox" id="passwordRemember" checked> Keep me signed in on this device</label><p id="passwordStatus" role="status"></p><div class="signin-actions"><button type="button" id="passwordClose" class="btn btn-ghost">Close</button><button type="submit" class="btn btn-blue">Save MyFPL password</button></div><button type="button" id="passwordVerifyEmail" class="btn btn-ghost hidden">Verify email to set password</button></form></div></div>
 
         <div id="view-owner" class="view">
     <div class="page-wrap">
@@ -816,7 +808,7 @@
     <span id="lastUpdated"></span>
   </footer>
   <script src="js/forecast-model.js"></script>
-  <script src="js/app.js?v=20261130-lineups3"></script>
-  <script src="js/mission.js?v=20261130-lineups3"></script>
+  <script src="js/app.js?v=20261209-signin1"></script>
+  <script src="js/mission.js?v=20261209-signin1"></script>
 </body>
 </html>

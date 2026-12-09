@@ -3,6 +3,7 @@
   const el = id => document.getElementById(id);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
   const money = n => '£' + Number(n).toFixed(1) + 'm';
+  let loginMode='password', passwordReset=false;
   let challenge = null, billingConfig = null, report = null, busy = false;
   const prefsKey = () => 'myfpl_mission_' + currentTeamId();
   document.addEventListener('myfpl-team-loaded',()=>{
@@ -17,17 +18,22 @@
     if (!response.ok) throw new Error(body.error || 'Request failed. Please try again.');
     return body;
   }
-  function openLogin() { el('loginModal').classList.remove('hidden'); el('loginTeamId').value = currentTeamId() || ''; el('loginEmail').focus(); }
+  function openLogin(mode='password') { el('loginModal').classList.remove('hidden'); el('loginTeamId').value=currentTeamId()||'';el('loginPassword').value='';setLoginMode(mode);el('loginEmail').focus(); }
+  function setLoginMode(mode){loginMode=mode;challenge=null;el('loginCode').value='';el('loginCode').required=false;el('loginCodeLabel').classList.add('hidden');el('loginPasswordLabel').classList.toggle('hidden',mode!=='password');el('loginPassword').required=mode==='password';el('loginPassword').disabled=mode!=='password';el('loginTeamLabel').classList.toggle('hidden',mode!=='code');el('loginTeamId').required=mode==='code';el('loginDigestLabel').classList.toggle('hidden',mode!=='code');el('loginSubmitBtn').textContent=mode==='password'?'Sign in':'Send email code';el('loginMsg').textContent='';el('passwordMethod').setAttribute('aria-pressed',String(mode==='password'));el('codeMethod').setAttribute('aria-pressed',String(mode==='code'));for(const [id,active] of [['passwordMethod',mode==='password'],['codeMethod',mode==='code']]){el(id).classList.toggle('btn-blue',active);el(id).classList.toggle('btn-outline',!active);}}
+  function clearPasswords(){for(const id of ['loginPassword','currentMyfplPassword','newMyfplPassword','confirmMyfplPassword'])el(id).value='';}
+  function openPassword(reset=false){clearPasswords();el('passwordModal').classList.remove('hidden');el('currentMyfplPasswordLabel').classList.toggle('hidden',reset||!window.myfplAccount?.hasPassword);el('passwordRemember').checked=window.myfplAccount?.remembered!==false;el('passwordStatus').textContent='';el('passwordVerifyEmail').classList.add('hidden');el('newMyfplPassword').focus();}
+
   async function accountRefresh() {
     try {
       const account = await api('account'); window.myfplAccount = account;
       authSession = account.signedIn ? { email:account.email, teamId:account.teamId, plan:account.owner ? 'owner' : account.plan, paidUntil:account.paidUntil } : null;
       updatePlanUI();
+      el('accountSettingsBtn').classList.toggle('hidden',!account.signedIn);
       renderOwnerTeams();
       inspectCloud();
       el('authBtn').textContent = account.signedIn ? 'Sign out' : 'Sign in';
       el('cancelSubscription').classList.toggle('hidden', !account.signedIn || !['pro','ultra'].includes(account.plan));
-    } catch { window.myfplAccount = null; ownerDiagnostics(); el('billingStatus').textContent = 'Verified account service is not available yet. Free preview remains available.'; }
+    } catch { window.myfplAccount = null;authSession=null;el('accountSettingsBtn').classList.add('hidden');el('authBtn').textContent='Sign in';ownerDiagnostics(); el('billingStatus').textContent = 'Verified account service is not available yet. Free preview remains available.'; }
   }
   function ownerDiagnostics(){
     const owner=window.myfplAccount?.signedIn===true&&window.myfplAccount?.owner===true;
@@ -62,25 +68,27 @@
   });
   el('authBtn').addEventListener('click', async () => {
     if (!window.myfplAccount?.signedIn) { openLogin(); return; }
-    try { await api('account', { action:'logout' }); window.myfplAccount=null; authSession=null; updatePlanUI(); renderOwnerTeams(); el('authBtn').textContent='Sign in'; } catch(error) { setStatus(error.message); }
+    try { await api('account', { action:'logout' }); window.myfplAccount=null; authSession=null; el('accountSettingsBtn').classList.add('hidden');clearPasswords();updatePlanUI(); renderOwnerTeams(); el('authBtn').textContent='Sign in'; } catch(error) { setStatus(error.message); }
   });
-  el('loginSubmitBtn').addEventListener('click', async () => {
-    const btn=el('loginSubmitBtn'); btn.disabled=true;
-    try {
-      if (!challenge) {
-        const sent=await api('account',{action:'request',email:el('loginEmail').value,teamId:Number(el('loginTeamId').value)});
-        challenge=sent.challenge; el('loginCodeLabel').classList.remove('hidden'); btn.textContent='Verify code'; el('loginMsg').textContent=sent.message; el('loginCode').focus();
-      } else {
-        const verified=await api('account',{action:'verify',challenge,code:el('loginCode').value});
-        el('teamIdInput').value=verified.teamId; rememberTeamId(verified.teamId); challenge=null; el('loginCode').value=''; el('loginCodeLabel').classList.add('hidden'); btn.textContent='Send sign-in code'; el('loginModal').classList.add('hidden');
-        await accountRefresh(); await init(true);
-        if(el('loginMatchdayEmail')?.checked) await setMatchdaySubscription(verified.email,verified.teamId,true);
-      }
-    } catch(error) { el('loginMsg').textContent=error.message; }
-    finally { btn.disabled=false; }
+  el('passwordMethod').onclick=()=>{passwordReset=false;setLoginMode('password');};el('codeMethod').onclick=()=>{passwordReset=false;setLoginMode('code');};
+  el('forgotMyfplPassword').onclick=()=>{passwordReset=true;setLoginMode('code');el('loginMsg').textContent='Verify your email, then choose a new MyFPL password.';};
+  el('accountSettingsBtn').onclick=()=>openPassword();el('passwordClose').onclick=()=>{el('passwordModal').classList.add('hidden');clearPasswords();};el('loginCancelBtn').addEventListener('click',clearPasswords);
+  el('passwordVerifyEmail').onclick=()=>{passwordReset=true;el('passwordModal').classList.add('hidden');openLogin('code');el('loginMsg').textContent='Verify your email once to set a new MyFPL password.';};
+  el('myfplPasswordForm').onsubmit=async event=>{event.preventDefault();const button=event.currentTarget.querySelector('[type=submit]');if(button.disabled)return;if(el('newMyfplPassword').value!==el('confirmMyfplPassword').value){el('passwordStatus').textContent='The new passwords do not match.';return;}button.disabled=true;try{const response=await api('account',{action:'setPassword',currentPassword:el('currentMyfplPassword').value,newPassword:el('newMyfplPassword').value,remember:el('passwordRemember').checked});clearPasswords();el('passwordStatus').textContent=response.message;await accountRefresh();}catch(error){el('passwordStatus').textContent=error.message;el('passwordVerifyEmail').classList.remove('hidden');}finally{button.disabled=false;}};
+  el('myfplLoginForm').addEventListener('submit',async event=>{
+    event.preventDefault();const btn=el('loginSubmitBtn');if(btn.disabled)return;btn.disabled=true;
+    try{
+      let verified;
+      if(loginMode==='password')verified=await api('account',{action:'passwordLogin',email:el('loginEmail').value,password:el('loginPassword').value,remember:el('loginRemember').checked});
+      else if(!challenge){const sent=await api('account',{action:'request',email:el('loginEmail').value,teamId:Number(el('loginTeamId').value)});challenge=sent.challenge;el('loginCodeLabel').classList.remove('hidden');el('loginCode').required=true;btn.textContent='Verify code';el('loginMsg').textContent=sent.message;el('loginCode').focus();return;}
+      else verified=await api('account',{action:'verify',challenge,code:el('loginCode').value,remember:el('loginRemember').checked});
+      const usedCode=loginMode==='code';el('teamIdInput').value=verified.teamId;rememberTeamId(verified.teamId);challenge=null;el('loginCode').value='';clearPasswords();el('loginModal').classList.add('hidden');await accountRefresh();await init(true);
+      if(usedCode&&el('loginMatchdayEmail').checked)await setMatchdaySubscription(verified.email,verified.teamId,true);
+      if(usedCode&&(passwordReset||!window.myfplAccount?.hasPassword))openPassword(passwordReset);passwordReset=false;
+    }catch(error){el('loginMsg').textContent=error.message;}finally{btn.disabled=false;}
   });
-  ['loginEmail','loginTeamId'].forEach(id=>el(id).addEventListener('change',()=>{challenge=null;el('loginCodeLabel').classList.add('hidden');el('loginSubmitBtn').textContent='Send sign-in code';}));
-  document.addEventListener('keydown',event=>{if(event.key==='Escape')el('loginModal').classList.add('hidden');});
+  ['loginEmail','loginTeamId'].forEach(id=>el(id).addEventListener('change',()=>{if(challenge)setLoginMode(loginMode);}));
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'){el('loginModal').classList.add('hidden');el('passwordModal').classList.add('hidden');clearPasswords();}});
   function sellingFields() {
     if(!squad.length) return;
     const rows=sellingPriceRows();

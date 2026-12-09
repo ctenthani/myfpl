@@ -63,7 +63,7 @@ exports.handler = async event => {
     const b = core.body(event), teamId = Number(b.teamId);
     if (!Number.isSafeInteger(teamId) || teamId <= 0 || teamId > 100000000) return core.response(400, { error: 'Load your FPL Team ID first.' });
     if (Date.now() >= core.LAUNCH && b.action !== 'selling-prices') {
-      const account = core.session(event);
+      const account = await core.authenticated(event,()=>core.store(),Date.now());
       if (!account) return core.response(401, { error: 'Verify your email to open your weekly report.' });
       const s = core.store(), user = await s.get('user:' + account.sub, { type: 'json' });
       const { entitlement } = require('./lib/paypal-core'); const access = await entitlement(account.sub, s);

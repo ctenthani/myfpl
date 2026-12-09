@@ -18,8 +18,8 @@ function secret() {
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const userId = email => hash(email.trim().toLowerCase());
 function sign(value) { return crypto.createHmac('sha256', secret()).update(value).digest('base64url'); }
-function token(email, teamId, now = Date.now()) {
-  const payload = Buffer.from(JSON.stringify({ email, teamId, sub: userId(email), exp: now + 7 * 86400000 })).toString('base64url');
+function token(email, teamId, now = Date.now(), options = {}) {
+  const payload = Buffer.from(JSON.stringify({ email, teamId, sub: userId(email), iat: now, authTime: options.authTime ?? now, version: options.version || 0, remember: options.remember, exp: now + (options.remember === true ? 90 * 86400000 : options.remember === false ? 8 * 3600000 : 7 * 86400000) })).toString('base64url');
   return payload + '.' + sign(payload);
 }
 function session(event, now = Date.now()) {
@@ -32,11 +32,24 @@ function session(event, now = Date.now()) {
   if (supplied.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) return null;
   try { const row = JSON.parse(Buffer.from(payload, 'base64url')); return row.exp > now && row.sub === userId(row.email) ? row : null; } catch { return null; }
 }
-function cookie(value) { return `myfpl_session=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${value ? 604800 : 0}`; }
+function cookie(value, remember = true) { return `myfpl_session=${value}; Path=/; HttpOnly; Secure; SameSite=Lax${!value ? '; Max-Age=0' : remember ? '; Max-Age=7776000' : ''}`; }
+async function authenticated(event, s, now = Date.now()) {
+ const row = session(event, now); if (!row) return null; s = typeof s==='function' ? s() : s;
+ const saved = s.get ? await s.get('user:' + row.sub, { type:'json' }) : (await s.getWithMetadata('user:' + row.sub, { type:'json' }))?.data;
+ return saved && Number(row.version || 0) === Number(saved.authVersion || 0) ? row : null;
+}
+function passwordHash(password) { const salt = crypto.randomBytes(16).toString('hex'); return { salt, hash:crypto.scryptSync(password,salt,32,{N:16384,r:8,p:1,maxmem:67108864}).toString('hex') }; }
+function passwordMatches(password, saved) {
+ if (typeof password !== 'string' || password.length > 128) return false;
+ const salt = saved?.salt || 'myfpl-dummy-verification-salt', expected = saved?.hash || '0'.repeat(64);
+ const actual = crypto.scryptSync(password,salt,32,{N:16384,r:8,p:1,maxmem:67108864});
+ return /^[a-f0-9]{64}$/.test(expected) && crypto.timingSafeEqual(actual,Buffer.from(expected,'hex'));
+}
+
 function response(status, data, extra = {}) { return { statusCode: status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extra }, body: JSON.stringify(data) }; }
 function sameOrigin(event) {
   const origin = (event.headers || {}).origin || (event.headers || {}).Origin;
   return !origin || origin === new URL(site()).origin;
 }
 function body(event) { if ((event.body || '').length > 25000) throw Object.assign(new Error('Request too large.'), { status: 413 }); return JSON.parse(event.body || '{}'); }
-module.exports = { LAUNCH, site, store, configureStore, hash, userId, sign, token, session, cookie, response, sameOrigin, body };
+module.exports = { LAUNCH, site, store, configureStore, hash, userId, sign, token, session, cookie, response, sameOrigin, body, authenticated, passwordHash, passwordMatches };

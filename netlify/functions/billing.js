@@ -8,7 +8,7 @@ exports.handler = async event => {
     const live = process.env.PAYPAL_ENV === 'live' && process.env.BILLING_LIVE_ENABLED === 'true';
     if (event.httpMethod === 'GET') return core.response(200, { configured, live, open: configured && live && Date.now() >= core.LAUNCH, prices: paypal.prices, launch: '2026-12-01', currency: 'USD' });
     if (event.httpMethod !== 'POST') return core.response(405, { error: 'Method not allowed.' });
-    const session = core.session(event);
+    const session = await core.authenticated(event,()=>core.store(),Date.now());
     if (!session) return core.response(401, { error: 'Verify your email before subscribing.' });
     if (!configured) return core.response(503, { error: 'PayPal billing is not configured. No payment has been taken.' });
     const s = core.store(), b = core.body(event);

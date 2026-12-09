@@ -1,6 +1,6 @@
 const core=require('./account-core');
 async function scope(event,teamId){
-  const session=core.session(event);if(!session)throw Object.assign(Error('Sign in to sync private team plans.'),{status:401});
+  const session=await core.authenticated(event,()=>core.store(),Date.now());if(!session)throw Object.assign(Error('Sign in to sync private team plans.'),{status:401});
   const store=core.store(),user=await store.get('user:'+session.sub,{type:'json'});
   const owner=process.env.OWNER_EMAIL&&user?.email===process.env.OWNER_EMAIL.trim().toLowerCase();
   if(!user||!(Number(user.teamId)===teamId||(owner&&user.teams?.some(t=>t.teamId===teamId))))throw Object.assign(Error('This team is not saved in your verified account.'),{status:403});
