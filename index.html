@@ -197,37 +197,10 @@
         </div>
 
         <div id="trPaneRecommended" class="tr-pane">
-          <p class="muted">Best transfer package, with hits included.</p>
+          <p class="muted">Next-gameweek transfers, with hits included and a three-gameweek check.</p>
           <div class="controls-row">
-            <label>Mode
-              <select id="trMode">
-                <option value="unlimited">Unlimited (GW1 / WC / FH — no hits)</option>
-                <option value="normal">Normal gameweek</option>
-              </select>
-            </label>
-            <label>Free transfers <input type="number" id="ftInput" value="1" min="0" max="15" /></label>
+            <label>Free transfers <input type="number" id="ftInput" value="0" min="0" max="5" /></label>
             <label>Max hits <input type="number" id="hitsInput" value="0" min="0" max="3" /></label>
-            <label>Focus
-              <select id="trFocus">
-                <option value="strongXI" selected>Strong XI · cheap bench</option>
-                <option value="balanced">Balanced 15</option>
-                <option value="strongBench">Strong bench (BB)</option>
-              </select>
-            </label>
-            <label>Style
-              <select id="trStyle">
-                <option value="conservative">Conservative — long-term stability</option>
-                <option value="optimised" selected>Optimised — balanced</option>
-                <option value="aggressive">Aggressive — short-term risk</option>
-              </select>
-            </label>
-            <label>Horizon
-              <select id="trHorizon">
-                <option value="1">Next GW</option>
-                <option value="3" selected>Next 3 GWs</option>
-                <option value="6">Next 6 GWs</option>
-              </select>
-            </label>
             <button id="runTransfersBtn" class="btn btn-blue">Find transfers</button>
           </div>
           <p class="muted" id="trModeHint" style="font-size:0.8rem;margin-top:6px"></p>
@@ -262,10 +235,10 @@
             </div>
             <div class="filter-row">
               <label>Player price max £
-                <input type="number" id="cfMaxPrice" value="15" min="4" max="15" step="0.5" />
+                <input type="number" id="cfMaxPrice" value="50" min="0" max="50" step="0.1" />
               </label>
               <label>Player price min £
-                <input type="number" id="cfMinPrice" value="4" min="4" max="15" step="0.5" />
+                <input type="number" id="cfMinPrice" value="4" min="0" max="50" step="0.1" />
               </label>
             </div>
             <div class="filter-row">
@@ -277,7 +250,7 @@
               </label>
             </div>
             <div class="controls-row">
-              <label>Free transfers <input type="number" id="ftInputCustom" value="1" min="0" max="5" /></label>
+              <label>Free transfers <input type="number" id="ftInputCustom" value="0" min="0" max="5" /></label>
               <label>Max hits <input type="number" id="hitsInputCustom" value="2" min="0" max="3" /></label>
               <button id="runCustomTransfersBtn" class="btn btn-blue">Run custom transfers</button>
             </div>
@@ -807,8 +780,8 @@
     Data from the official Fantasy Premier League API · <a href="#" id="footerTermsLink">Terms of Use</a> · <a href="/privacy.html">Privacy</a> · Not affiliated with the Premier League ·
     <span id="lastUpdated"></span>
   </footer>
-  <script src="js/forecast-model.js?v=20261213-quality6"></script>
-  <script src="js/app.js?v=20261213-quality6"></script>
+  <script src="js/forecast-model.js?v=20261213-quality6b"></script>
+  <script src="js/app.js?v=20261213-quality6b"></script>
   <script src="js/mission.js?v=20261209-signin1"></script>
 </body>
 </html>

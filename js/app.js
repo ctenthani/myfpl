@@ -897,7 +897,7 @@ function getTransferFilters() {
     position: ($("cfPosition") && $("cfPosition").value) || "",
     teamId: parseInt(($("cfTeam") && $("cfTeam").value) || "", 10) || 0,
     maxEO: parseFloat(($("cfMaxEO") && $("cfMaxEO").value) || "100") || 100,
-    maxPrice: parseFloat(($("cfMaxPrice") && $("cfMaxPrice").value) || "15") || 15,
+    maxPrice: parseFloat(($("cfMaxPrice") && $("cfMaxPrice").value) || "50") || 50,
     minPrice: parseFloat(($("cfMinPrice") && $("cfMinPrice").value) || "4") || 4,
     playerIn: (($("cfPlayerIn") && $("cfPlayerIn").value) || "").trim().toLowerCase(),
     playerOut: (($("cfPlayerOut") && $("cfPlayerOut").value) || "").trim().toLowerCase(),
@@ -2062,6 +2062,7 @@ async function renderTransfersUI() {
   syncTransferModeUI();
   const unlimited = isUnlimitedTransferMode();
   const ft = Number(document.getElementById("missionFt")?.value ?? 0);
+  if($("ftInput"))$("ftInput").value=ft;
   const hits = unlimited ? 0 : (parseInt($("hitsInput").value, 10) || 0);
   transferAdviceBusy=true;
   try { await ensureFreshAdvice(); await loadRecentTransferEvidence(); showTransferResults(findTransfers(ft, hits, null));renderWeeklyStrip();setStatus('Transfer options checked.'); } catch(e) { setStatus(e.message); }finally{transferAdviceBusy=false;}
@@ -2076,6 +2077,7 @@ async function renderCustomTransfersUI() {
   populateClubFilter();
   const filters = getTransferFilters();
   const ft = Number(document.getElementById("missionFt")?.value ?? 0);
+  if($("ftInputCustom"))$("ftInputCustom").value=ft;
   const hits = filters.unlimitedCustom ? 0 : (parseInt($("hitsInputCustom") && $("hitsInputCustom").value, 10) || 0);
   transferAdviceBusy=true;
   try { await ensureFreshAdvice(); await loadRecentTransferEvidence(filters); showTransferResults(findTransfers(ft, hits, filters));renderWeeklyStrip();setStatus('Transfer options checked.'); } catch(e) { setStatus(e.message); }finally{transferAdviceBusy=false;}
