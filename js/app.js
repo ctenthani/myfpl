@@ -1949,22 +1949,8 @@ function populateClubFilter() {
 }
 
 function transferWhyLine(sug) {
-  if (!sug || !sug.moves || !sug.moves.length) {
-    return "Hold — no upgrade beats doing nothing under your style and bank.";
-  }
-  const m = sug.moves[0];
-  const bits = [];
-  bits.push(m.out.web_name + " → " + m.inn.web_name);
-  const ownIn = Number(m.inn.selected_by_percent) || 0;
-  const ownOut = Number(m.out.selected_by_percent) || 0;
-  if (ownIn + 8 < ownOut) bits.push("lower owned than the player leaving");
-  else if (ownIn > 25) bits.push("template-friendly");
-  const fixt = (typeof playerFixtureChip === "function") ? playerFixtureChip(m.inn, planningGw()) : "";
-  if (fixt) bits.push("fixture " + fixt);
-  if (sug.netGain != null) bits.push("model +" + sug.netGain.toFixed(1) + " vs hold after hits");
-  const st = (typeof transferStyle === "function") ? transferStyle() : "optimised";
-  bits.push(st + " style");
-  return bits.join(" · ") + ". Suggestions only — confirm on official FPL.";
+  if (!sug?.moves?.length) return "Hold transfers.";
+  return sug.moves.length+" transfer(s) · +"+Number(sug.netGain||0).toFixed(1)+" projected points after hits. Confirm on official FPL.";
 }
 
 function showTransferResults(res) {
