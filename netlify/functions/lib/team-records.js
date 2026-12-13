@@ -31,7 +31,7 @@ async function record(event,report,picks){
   const move=report.recommendation;
   const base={squadIds:[...report.xi,...report.bench].map(p=>p.id),xi:report.xi.map(p=>p.id),captain:report.captains[0]?.id,vice:report.captains[1]?.id,hit:0};
   const chosen=move?{squadIds:[...move.xi,...move.bench].map(p=>p.id),xi:move.xi.map(p=>p.id),captain:move.captainId,vice:move.xi.filter(p=>p.id!==move.captainId).sort((a,b)=>b.xp-a.xp)[0]?.id,hit:move.hit}:base;
-  const row={season,gameweek:report.gameweek,deadline:report.deadline,createdAt:new Date().toISOString(),model:report.model,forecast:move?move.forecast-move.hit:report.forecast,base,chosen,league:report.league?{id:report.league.id,rank:report.league.rank,gap:report.league.leader?.gap,total:report.league.total}:null};
+  const row={season,gameweek:report.gameweek,deadline:report.deadline,createdAt:new Date().toISOString(),model:report.model,playerForecasts:[...report.xi,...report.bench,...(move?.moves||[]).flatMap(m=>[m.out,m.in])].map(p=>({id:p.id,xp:p.xp,evidence:p.evidence})),transfers:move?{moves:move.moves.map(m=>({out:m.out.id,in:m.in.id})),hit:move.hit,gain:move.gain,gain3:move.gain3,safetyMargin:move.safetyMargin}:null,forecast:move?move.forecast-move.hit:report.forecast,base,chosen,league:report.league?{id:report.league.id,rank:report.league.rank,gap:report.league.leader?.gap,total:report.league.total}:null};
   const changed=await store.setJSON(key+':journal',{records:[...rows,row].slice(-80)},old?{onlyIfMatch:old.etag}:{onlyIfNew:true});
   return{saved:changed.modified,immutable:true,reason:changed.modified?null:'Another report was recorded. Reload history.'};
 }

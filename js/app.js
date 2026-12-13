@@ -1041,6 +1041,9 @@ function logTransferEvent(kind, sug, extra) {
     teamId,
     kind, // suggested | applied | skipped
     moves: formatMovesLine(sug && sug.moves),
+    model: window.MyFPLModel ? 'myfpl-quality-v6' : null,
+    playerForecasts:(sug?.moves||[]).map(m=>({out:m.out.id,in:m.inn.id,outXp:m.out.xp,inXp:m.inn.xp,inEvidence:window.MyFPLModel?.evidence(m.inn.official||{})})),
+    gain3:sug?.gain3,safetyMargin:sug?.safetyMargin,
     gain: sug && sug.gain,
     hits: sug && sug.hits,
     leagues,
@@ -1137,137 +1140,24 @@ function transferSquadForecast(list, returnXI = false) {
 }
 
 function findTransfers(freeTransfers = 1, maxHits = 1, filters = null) {
-  if (!squad.length) {
-    return { error: "No squad loaded. Enter Team ID and Refresh, or Edit a full 15." };
-  }
-  let unlimited = false; // A chip selection is not proof that FPL activated it.
-  freeTransfers = Math.max(0, Math.min(5, Math.floor(Number(freeTransfers) || 0)));
-  maxHits = Math.max(0, Math.min(3, Math.floor(Number(maxHits) || 0)));
-  if (unlimited) {
-    freeTransfers = Math.max(freeTransfers, 15);
-    maxHits = 0;
-  }
-
+  if (squad.length !== 15) return { error: "Load a complete 15-player squad first.", suggestions: [] };
+  if (!window.MyFPLModel) return { error: "Reload the app to update recommendations.", suggestions: [] };
+  freeTransfers = Math.max(0,Math.min(5,Math.floor(Number(freeTransfers)||0)));
+  maxHits = Math.max(0,Math.min(3,Math.floor(Number(maxHits)||0)));
   const targetN = Math.min(8,Math.max(1,filters?.numTransfers || freeTransfers+maxHits));
-
-  const squadIds = new Set(squad.map(p => p.id));
-  const currentXp = transferSquadForecast(squad);
-  const availableBudget = bank;
-
-  let outs = [...squad].sort((a, b) => transferXp(a) - transferXp(b));
-  const style = transferStyle();
-  if (style === "conservative") {
-    outs = outs.filter(p => (Number(p.selected_by_percent) || 0) < 35 || transferXp(p) < 3.2);
-    if (!outs.length) outs = [...squad].sort((a, b) => transferXp(a) - transferXp(b));
-  }
-  if (filters) outs = outs.filter(p => passOutFilters(p, filters));
-  // Prefer selling weak starters / low XP; keep one GK only if both GKs are terrible
-  outs = outs.slice(0, 14);
-
-  function isValidIn(out, inn, usedOutIds, usedInIds, budgetLeft, currentSquadLike) {
-    if (!inn || inn.position !== out.position) return false;
-    if (squadIds.has(inn.id) && !usedOutIds.has(inn.id)) return false;
-    if (usedInIds.has(inn.id)) return false;
-    if (inn.price > budgetLeft + 0.05) return false;
-    if ((inn.availability ?? 1) < 0.75) return false;
-    if (transferXp(inn) <= transferXp(out) + 0.05) return false;
-    if (!(parseFloat(inn.ep_next) >= 2.0 || (inn.selected_by_percent || 0) >= 5 || (inn.minutes || 0) >= 200 || (filters && filters.playerIn))) return false;
-    if (!passInFilters(inn, filters)) return false;
-    const clubCount = currentSquadLike.filter(x => x.team_id === inn.team_id && x.id !== out.id && !usedOutIds.has(x.id)).length
-      + [...usedInIds].filter(id => {
-          const pl = players.find(pp => pp.id === id);
-          return pl && pl.team_id === inn.team_id;
-        }).length;
-    if (clubCount >= 3) return false;
-    return true;
-  }
-
-  function bestInsFor(out, usedOutIds, usedInIds, budgetLeft, currentSquadLike) {
-    return players
-      .filter(p => isValidIn(out, p, usedOutIds, usedInIds, budgetLeft, currentSquadLike))
-      .sort((a, b) => (transferXp(b) - transferXp(out)) - (transferXp(a) - transferXp(out)))
-      .slice(0, 10);
-  }
-
-  /** Greedy N-transfer package: repeatedly sell lowest XP, buy best upgrade under residual bank */
-  function greedyPackage(n, outPool) {
-    const usedOut = new Set();
-    const usedIn = new Set();
-    const moves = [];
-    let budgetLeft = availableBudget;
-    let workingOuts = outPool.filter(o => !usedOut.has(o.id));
-
-    for (let step = 0; step < n; step++) {
-      let best = null;
-      for (const out of workingOuts) {
-        if (usedOut.has(out.id)) continue;
-        const ins = bestInsFor(out, usedOut, usedIn, budgetLeft + getSellingPrice(out), squad);
-        for (const inn of ins.slice(0, 5)) {
-          const gain = transferXp(inn) - transferXp(out);
-          if (!best || gain > best.gain + 0.001 || (Math.abs(gain - best.gain) < 0.05 && inn.price < best.inn.price)) {
-            best = { out, inn, gain };
-          }
-        }
-      }
-      if (!best || best.gain <= 0.05) break;
-      moves.push(best);
-      usedOut.add(best.out.id);
-      usedIn.add(best.inn.id);
-      budgetLeft = budgetLeft + getSellingPrice(best.out) - best.inn.price;
-      workingOuts = workingOuts.filter(o => o.id !== best.out.id);
-    }
-    if (!moves.length) return null;
-    const hits = unlimited ? 0 : Math.max(0, moves.length - freeTransfers);
-    if (hits > maxHits) return null;
-    const proposed = squad.map(p => moves.find(m => m.out.id === p.id)?.inn || p);
-    const gain = transferSquadForecast(proposed) - currentXp;
-    const costDiff = moves.reduce((s, m) => s + m.inn.price - getSellingPrice(m.out), 0);
-    return {
-      moves,
-      gain,
-      costDiff,
-      hits,
-      netGain: gain - hits * 4,
-      size: moves.length,
-    };
-  }
-
-  const candidates = [];
-
-  // Primary: best package of exactly targetN
-  const primary = greedyPackage(targetN, outs);
-  if (primary) candidates.push(primary);
-
-  // Alternates: same N but force different first sell (diversity)
-  if (outs.length > 1) {
-    for (let i = 0; i < Math.min(4, outs.length); i++) {
-      const rotated = outs.slice(i).concat(outs.slice(0, i));
-      const alt = greedyPackage(targetN, rotated);
-      if (!alt) continue;
-      const key = alt.moves.map(m => m.out.id + ">" + m.inn.id).sort().join("|");
-      if (candidates.some(c => c.moves.map(m => m.out.id + ">" + m.inn.id).sort().join("|") === key)) continue;
-      candidates.push(alt);
-      if (candidates.length >= 3) break;
-    }
-  }
-
-  // Compare smaller packages too: spending every free transfer is not a goal.
-  for (let n = targetN - 1; n >= 1; n--) {
-    const pack = greedyPackage(n, outs);
-    if (pack) candidates.push(pack);
-  }
-
-  const worthwhile = candidates.filter(c => c.netGain > 1+2*Math.max(0,c.size-freeTransfers));
-  worthwhile.sort((a, b) => b.netGain - a.netGain || a.size - b.size);
-
-  return {
-    currentXp,
-    suggestions: worthwhile.slice(0, 3),
-    bank: availableBudget,
-    unlimited,
-    freeTransfers: unlimited ? "∞" : freeTransfers,
-    targetN,
-  };
+  const ids = new Set(squad.map(p=>p.id));
+  const elements = players.filter(p=>ids.has(p.id)||passInFilters(p,filters)).map(p=>({...p.official,
+    gamesPlayed:Math.max(1,fixtures.filter(f=>f.finished&&(f.team_h===p.team_id||f.team_a===p.team_id)).length)}));
+  const prices = Object.fromEntries(squad.filter(p=>!filters||passOutFilters(p,filters)).map(p=>[p.id,getSellingPrice(p)]));
+  try {
+    const report = window.MyFPLModel.plan({elements,fixtures,squadIds:[...ids],gw:planningGw(),bank,
+      freeTransfers,sellingPrices:prices,maxTransfers:targetN,maxHits,requireRecentEvidence:true});
+    const option = report.recommendation;
+    const evidenceIncomplete = !elements.some(p=>!ids.has(p.id)&&Number.isFinite(p.recentMinutes));
+    return {currentXp:report.forecast,evidenceIncomplete,suggestions:option?[{moves:option.moves.map(m=>({out:players.find(p=>p.id===m.out.id),inn:players.find(p=>p.id===m.in.id),gain:m.in.xp-m.out.xp})),
+      gain:option.gain+option.hit,netGain:option.gain,gain3:option.gain3,safetyMargin:option.safetyMargin,
+      hits:option.hit/4,size:option.size,costDiff:bank-option.bankAfter}]:[],bank,freeTransfers,targetN,unlimited:false};
+  } catch (e) { return {error:e.message,suggestions:[]}; }
 }
 
 function applyTransferSuggestion(sug) {
@@ -1290,7 +1180,7 @@ function applyTransferSuggestion(sug) {
   preview.forEach(p => { clubs[p.team_id] = (clubs[p.team_id] || 0) + 1; });
   if (!Number.isFinite(nextBank) || nextBank < -0.001 || Object.values(clubs).some(n => n > 3)) { setStatus("Transfer cannot be applied: check your selling prices, bank and club limits."); return false; }
 
-  if (transferSquadForecast(preview) - transferSquadForecast(squad) - planningHit <= 1+2*Math.max(0,sug.moves.length-remainingFT)) { setStatus('Hold: this transfer does not clear the points hit and precautionary margin.'); return false; }
+  if (transferSquadForecast(preview) - transferSquadForecast(squad) - planningHit <= window.MyFPLModel.transferMargin(sug.moves.length,remainingFT)) { setStatus('Hold: this transfer does not clear the points hit and precautionary margin.'); return false; }
   for (const m of sug.moves) {
     const idx = squad.findIndex(p => p.id === m.out.id);
     if (idx >= 0) {
@@ -1409,7 +1299,7 @@ async function syncOfficialSellingPrices(teamId = currentTeamId()) {
 }
 
 async function applySuggestedTransfer(sug) {
-  try{await ensureFreshAdvice();}catch(error){setStatus(error.message);return false;}
+  try{await ensureFreshAdvice();await loadRecentSquadEvidence([...squad,...sug.moves.map(m=>m.inn)]);}catch(error){setStatus(error.message);return false;}
   if(squadLockedValue && sug.moves.some(m=>!confirmedSellingPrice(m.out))) await syncOfficialSellingPrices();
   const applied=applyTransferSuggestion(sug);
   if(applied) logTransferEvent('applied',sug,'Squad suggestion');
@@ -2082,7 +1972,8 @@ function showTransferResults(res) {
   if (!box) return;
   if (res.error) { box.innerHTML = `<p class="muted">${res.error}</p>`; return; }
   if (!res.suggestions.length) {
-    box.innerHTML = `<div class="tr-ft-banner"><div><strong>Hold your transfers</strong><p class="muted">No package found beats holding after transfer hits over the selected horizon. Bank ${money(res.bank)}. Save the transfer and reassess before the deadline.</p></div></div>`;
+    if(res.evidenceIncomplete){box.innerHTML='<p class="muted">Recent player data is unavailable. Refresh and check again before making transfers.</p>';return;}
+    box.innerHTML = `<div class="tr-ft-banner"><div><strong>Hold your transfers</strong><p class="muted">No package found beats holding after transfer hits for the next gameweek. Bank ${money(res.bank)}. Save the transfer and reassess before the deadline.</p></div></div>`;
     return;
   }
   if (res.suggestions[0]) logTransferEvent("suggested", res.suggestions[0]);
@@ -2092,7 +1983,7 @@ function showTransferResults(res) {
     : `<div class="tr-ft-banner"><div><strong>Free transfers</strong><div class="muted" style="font-size:0.8rem">${res.freeTransfers} available · packages or hold</div></div><div style="font-size:1.4rem">${res.freeTransfers}</div></div>`;
 
   const hz = parseInt(($("trHorizon") && $("trHorizon").value) || "3", 10) || 3;
-  const hzLabel = hz >= 6 ? "GW1–6" : hz === 1 ? "next GW" : "next " + hz + " GWs";
+  const hzLabel = "next GW"; // Package gain is next-gameweek net gain; a three-week screen is also required.
 
   box.innerHTML = `
     <div class="tr-hub">
@@ -2160,29 +2051,34 @@ function syncTransferModeUI() {
   if (unlimited && $("ftInput") && parseInt($("ftInput").value, 10) > 5) $("ftInput").value = 3;
 }
 
-function renderTransfersUI() {
+let transferAdviceBusy=false;
+async function renderTransfersUI() {
   if (!isPro()) {
     showUpgradePrompt("transfers");
     return;
   }
+  if(transferAdviceBusy)return;
   populateClubFilter();
   syncTransferModeUI();
   const unlimited = isUnlimitedTransferMode();
   const ft = Number(document.getElementById("missionFt")?.value ?? 0);
   const hits = unlimited ? 0 : (parseInt($("hitsInput").value, 10) || 0);
-  showTransferResults(findTransfers(ft, hits, null));
+  transferAdviceBusy=true;
+  try { await ensureFreshAdvice(); await loadRecentTransferEvidence(); showTransferResults(findTransfers(ft, hits, null));renderWeeklyStrip();setStatus('Transfer options checked.'); } catch(e) { setStatus(e.message); }finally{transferAdviceBusy=false;}
 }
 
-function renderCustomTransfersUI() {
+async function renderCustomTransfersUI() {
   if (!isPro()) {
     showUpgradePrompt("transfers");
     return;
   }
+  if(transferAdviceBusy)return;
   populateClubFilter();
   const filters = getTransferFilters();
   const ft = Number(document.getElementById("missionFt")?.value ?? 0);
   const hits = filters.unlimitedCustom ? 0 : (parseInt($("hitsInputCustom") && $("hitsInputCustom").value, 10) || 0);
-  showTransferResults(findTransfers(ft, hits, filters));
+  transferAdviceBusy=true;
+  try { await ensureFreshAdvice(); await loadRecentTransferEvidence(filters); showTransferResults(findTransfers(ft, hits, filters));renderWeeklyStrip();setStatus('Transfer options checked.'); } catch(e) { setStatus(e.message); }finally{transferAdviceBusy=false;}
 }
 
 function renderAITeams() {
@@ -2501,7 +2397,7 @@ function saveSquadLocal(teamId) {
     squadLockedValue,
     entryBank,
     savedAt: Date.now(),
-    recentEvidence:Object.fromEntries(squad.filter(p=>p.official?.recentDataAt&&Date.now()-Date.parse(p.official.recentDataAt)<300000).map(p=>[p.id,{minutes:p.official.recentMinutes,at:p.official.recentDataAt}])) ,
+    recentEvidence:Object.fromEntries(squad.filter(p=>p.official?.recentDataAt&&Date.now()-Date.parse(p.official.recentDataAt)<300000).map(p=>[p.id,{minutes:p.official.recentMinutes,history:p.official.recentHistory,at:p.official.recentDataAt}])) ,
   };
   try {
     localStorage.setItem(squadStorageKey(teamId), JSON.stringify(payload));
@@ -2525,7 +2421,7 @@ function loadSquadLocal(teamId) {
     const mapped = data.squadIds.map(id => players.find(p => p.id === id)).filter(Boolean);
     if (mapped.length < 11) return false;
     squad = mapped;
-    for(const p of squad){const row=data.recentEvidence?.[p.id];if(p.official&&row&&Number.isFinite(row.minutes)&&row.minutes>=0&&row.minutes<=90&&Date.now()-Date.parse(row.at)>=0&&Date.now()-Date.parse(row.at)<300000){p.official.recentMinutes=row.minutes;p.official.recentDataAt=row.at;}}
+    for(const p of squad){const row=data.recentEvidence?.[p.id];if(p.official&&row&&Number.isFinite(row.minutes)&&row.minutes>=0&&row.minutes<=90&&Date.now()-Date.parse(row.at)>=0&&Date.now()-Date.parse(row.at)<300000){p.official.recentMinutes=row.minutes;if(Array.isArray(row.history))p.official.recentHistory=row.history;p.official.recentDataAt=row.at;}}
     recomputeAllXP();
     startingIds = (data.startingIds || []).filter(id => squad.some(p => p.id === id));
     benchIds = (data.benchIds || []).filter(id => squad.some(p => p.id === id));
@@ -2662,15 +2558,24 @@ async function ensureFreshAdvice(){
   if(Date.now()-officialDataAt>300000||window.myfplLoadedTeam!==currentTeamId())await init(true);
   if(Date.now()-officialDataAt>300000||window.myfplLoadedTeam!==currentTeamId())throw Error('Refresh this Team ID before using advice.');
 }
-async function loadRecentSquadEvidence(){
+async function loadRecentTransferEvidence(filters=null){
+  setStatus('Checking transfer options…');
+  const teamId=currentTeamId();
+  const shortlist=new Map(squad.map(p=>[p.id,p]));
+  const raw=players.filter(p=>passInFilters(p,filters)).map(p=>({...p.official,gamesPlayed:Math.max(1,fixtures.filter(f=>f.finished&&(f.team_h===p.team_id||f.team_a===p.team_id)).length)}));
+  window.MyFPLModel.historyShortlist(raw,fixtures,planningGw()).forEach(id=>{const p=players.find(p=>p.id===id);if(p)shortlist.set(id,p);});
+  const list=[...shortlist.values()];
+  for(let i=0;i<list.length;i+=8){if(teamId!==currentTeamId())throw Error('The selected team changed. Refresh it first.');await loadRecentSquadEvidence(list.slice(i,i+8));}
+}
+async function loadRecentSquadEvidence(list=squad){
   const teamId=currentTeamId(),gw=planningGw();let missing=0;
-  await Promise.all(squad.map(async p=>{try{
+  await Promise.all(list.map(async p=>{try{
     let cached=recentSquadHistory.get(p.id);
     if(!cached||Date.now()-cached.at>300000){const data=await fetchJson('element-summary/'+p.id+'/');cached={at:Date.now(),history:data.history||[]};recentSquadHistory.set(p.id,cached);}
     const rows=cached.history.filter(h=>h.round<gw&&fixtures.some(f=>f.id===h.fixture&&f.finished)).slice(-5);
     if(teamId!==currentTeamId())return;
-    if(rows.length){p.official.recentMinutes=rows.reduce((sum,h)=>sum+h.minutes,0)/rows.length;p.official.recentDataAt=new Date(cached.at).toISOString();}else missing++;
-  }catch{missing++;}}));
+    if(rows.length){p.official.recentHistory=rows.map(h=>h.minutes);p.official.recentMinutes=rows.reduce((sum,h)=>sum+h.minutes,0)/rows.length;p.official.recentDataAt=new Date(cached.at).toISOString();}else {delete p.official.recentHistory;delete p.official.recentMinutes;delete p.official.recentDataAt;missing++;}
+  }catch{delete p.official.recentHistory;delete p.official.recentMinutes;delete p.official.recentDataAt;missing++;}}));
   if(teamId!==currentTeamId())throw Error('The selected team changed. Refresh it first.');
   // A report forecast must not override more recent minutes evidence for this squad.
   window.myfplEvidenceForecast=null;recomputeAllXP();return {missing};
@@ -4596,9 +4501,10 @@ function renderWeeklyStrip() {
     $("wsChip").textContent = "Chip: none";
     return;
   }
-  let sug = null;
+  let sug = null, evidenceIncomplete = false;
   try {
     const res = findTransfers(Number(document.getElementById("missionFt")?.value ?? 0), 3, null);
+    evidenceIncomplete = !!res?.evidenceIncomplete;
     sug = res && res.suggestions && res.suggestions[0];
     if (sug && (sug.gain == null || sug.gain < 0.35 || !sug.moves.length)) sug = null;
   } catch (_) { sug = null; }
@@ -4620,6 +4526,7 @@ function renderWeeklyStrip() {
     $("wsWhy").textContent = transferWhyLine(sug);
     $("wsTransfer").textContent = "Transfer: " + m.out.web_name + " → " + m.inn.web_name + (sug.moves.length > 1 ? " +" + (sug.moves.length-1) : "");
   }
+  if(evidenceIncomplete&&!sug){title.textContent='GW '+gw+' · Check transfer options';$('wsWhy').textContent='Open Transfers to check the latest options. You can optimise your current lineup now.';$('wsTransfer').textContent='Transfers: not checked';}
   if($('wsApplyBtn'))$('wsApplyBtn').textContent=sug?'Apply suggestion':'Apply lineup';
   $("wsCap").textContent = "Captain: " + (cap ? cap.web_name : "—");
   $("wsChip").textContent = chipTxt;

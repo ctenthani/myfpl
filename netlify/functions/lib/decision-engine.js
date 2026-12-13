@@ -11,7 +11,7 @@ function expected(player, fixtures, gw) {
   if(presentUnderlying(player)) {
     const base=evidence(player).estimate;
     const adjusted=games.reduce((sum,f)=>sum+base*({1:1.18,2:1.1,3:1,4:0.9,5:0.8}[f.team_h===player.team?f.team_h_difficulty:f.team_a_difficulty]||1),0)*chance;
-    return Math.max(0,Number.isFinite(official)?0.5*official+0.5*adjusted:adjusted);
+    return Math.max(0,Number.isFinite(official)?0.5*official*chance*evidence(player).minutesFactor+0.5*adjusted:adjusted);
   }
   return Math.max(0, (Number.isFinite(official) ? 0.75 * official + 0.25 * fixtureForm : fixtureForm) * chance);
 }
@@ -31,13 +31,23 @@ function bestLineup(squad, score) {
   if (!best) throw Object.assign(new Error('A complete legal 15-player squad is needed. Confirm your squad on Pick first.'), { status: 400 });
   return best;
 }
+function historyShortlist(elements,fixtures,gw){
+  const ids=new Set();
+  for(let position=1;position<=4;position++){
+    const pool=elements.filter(p=>p.element_type===position&&expected(p,fixtures,gw)>0&&(p.chance_of_playing_next_round==null||p.chance_of_playing_next_round>=75));
+    [...pool.slice().sort((a,b)=>expected(b,fixtures,gw)-expected(a,fixtures,gw)||a.id-b.id).slice(0,16),
+      ...pool.slice().sort((a,b)=>a.now_cost-b.now_cost||a.id-b.id).slice(0,4),
+      ...pool.slice().sort((a,b)=>Number(b.ep_next)-Number(a.ep_next)||a.id-b.id).slice(0,5)].forEach(p=>ids.add(p.id));
+  }
+  return [...ids];
+}
 function squadValid(squad) {
   if (squad.length !== 15 || new Set(squad.map(p => p.id)).size !== 15) return false;
   const counts = [0, 0, 0, 0, 0], clubs = {};
   for (const p of squad) { counts[p.element_type]++; clubs[p.team] = (clubs[p.team] || 0) + 1; }
   return counts[1] === 2 && counts[2] === 5 && counts[3] === 5 && counts[4] === 3 && Object.values(clubs).every(n => n <= 3);
 }
-function plan({ elements, fixtures, squadIds, gw, bank, freeTransfers = 0, sellingPrices = {}, fieldOwnership = {}, fieldSize = 0 }) {
+function plan({ elements, fixtures, squadIds, gw, bank, freeTransfers = 0, sellingPrices = {}, fieldOwnership = {}, fieldSize = 0, maxTransfers = 8, maxHits = 3, requireRecentEvidence = false }) {
   const squad = squadIds.map(id => elements.find(p => p.id === id)).filter(Boolean);
   if (!squadValid(squad)) throw Object.assign(new Error('Confirm a legal squad: 2 goalkeepers, 5 defenders, 5 midfielders, 3 forwards; at most 3 per club.'), { status: 400 });
   const scores=new Map(elements.map(p=>[p.id,expected(p,fixtures,gw)]));
@@ -54,11 +64,11 @@ function plan({ elements, fixtures, squadIds, gw, bank, freeTransfers = 0, selli
   const baseline=lineup.total+score(captains[0]);
   const pools={};
   for(let position=1;position<=4;position++) {
-    const pool=elements.filter(p=>p.element_type===position&&!squadIds.includes(p.id)&&score(p)>0&&(p.chance_of_playing_next_round==null||p.chance_of_playing_next_round>=75));
+    const pool=elements.filter(p=>p.element_type===position&&!squadIds.includes(p.id)&&score(p)>0&&(!requireRecentEvidence||Number.isFinite(p.recentMinutes))&&(p.chance_of_playing_next_round==null||p.chance_of_playing_next_round>=75));
     pools[position]=[...new Map([...pool.sort((a,b)=>score(b)-score(a)).slice(0,12),...pool.sort((a,b)=>a.now_cost-b.now_cost).slice(0,4)].map(p=>[p.id,p])).values()];
   }
   let beam=[{squad,bank,moves:[],forecast:baseline}];
-  for(let count=1;count<=Math.min(8,Math.max(1,freeTransfers+3));count++) {
+  for(let count=1;count<=Math.min(8,maxTransfers,freeTransfers+maxHits);count++) {
     const expanded=new Map();
     for(const state of beam) for(const out of squad) {
       if(unknownPrices.includes(out.id)||state.moves.some(m=>m.out.id===out.id)) continue;
@@ -73,10 +83,10 @@ function plan({ elements, fixtures, squadIds, gw, bank, freeTransfers = 0, selli
         const key=moves.map(m=>m.out.id+'>'+m.in.id).sort().join('|');
         if(expanded.has(key))continue;
         expanded.set(key,{squad:nextSquad,bank:nextBank,moves,forecast,net:gain});
-        const safetyMargin=1+2*Math.max(0,count-freeTransfers);
+        const safetyMargin=transferMargin(count,freeTransfers);
         if(gain<=safetyMargin)continue;
         const gain3=horizonTotal(nextSquad)-horizonBaseline-hit;
-        if(gain3<=0)continue;
+        if(gain3<=safetyMargin)continue;
         const ownership=moves.reduce((sum,m)=>sum+(fieldOwnership[m.in.id]||0),0)/count;
         options.push({safetyMargin,moves,size:count,out:moves[0].out,in:moves[0].in,hit,gain:round(gain),gain3:round(gain3),xi:next.xi.map(describe),bench:nextSquad.filter(p=>!next.xi.includes(p)).sort((a,b)=>(a.element_type===1?-1:b.element_type===1?1:score(b)-score(a))).map(describe),captainId:next.xi.slice().sort((a,b)=>score(b)-score(a))[0].id,squadIds:nextSquad.map(p=>p.id),bankAfter:round(nextBank),salePrice:moves[0].salePrice,fieldOwnership:ownership,differential:fieldSize>0&&ownership<0.5,forecast:round(forecast)});
       }
@@ -84,11 +94,12 @@ function plan({ elements, fixtures, squadIds, gw, bank, freeTransfers = 0, selli
     beam=[...expanded.values()].sort((a,b)=>b.net-a.net||b.bank-a.bank).slice(0,8);
     if(!beam.length)break;
   }
-  options.sort((a, b) => b.gain - a.gain || a.size - b.size || a.in.price - b.in.price);
+  options.sort((a, b) => (b.gain-b.safetyMargin) - (a.gain-a.safetyMargin) || a.size - b.size || a.in.price - b.in.price);
   const best = options[0] || null;
   const chase = fieldSize ? options.filter(o=>o.differential && o.gain >= (best?.gain||0)*0.85).sort((a,b)=>b.gain*(1-b.fieldOwnership)-a.gain*(1-a.fieldOwnership) || b.gain-a.gain)[0] || null : null;
-  const recommendation = best; // Ownership is context, never a reason to lower the default points forecast.
+  const recommendation = best; // Ownership never overrides the default package risk policy.
   const bench = squad.filter(p => !lineup.xi.includes(p)).sort((a, b) => (a.element_type === 1 ? -1 : b.element_type === 1 ? 1 : score(b) - score(a)));
-  return { model: 'myfpl-quality-v5', recommendation, estimated: true, formation: lineup.formation, forecast: round(lineup.total + score(captains[0])), xi: lineup.xi.map(describe), bench: bench.map(describe), captains: captains.map(describe), hold: { gain: 0, hit: 0 }, steady: best, chase, unknownPrices, warnings: ['Hold is preferred unless net forecast gain exceeds a precautionary margin: 1 point plus 2 per paid transfer. This policy is not a calibrated confidence interval.', 'Experimental estimates, not guaranteed points. Late news and rotation can change the outcome.', ...(unknownPrices.length ? ['Transfer comparisons exclude players whose selling prices have not been confirmed.'] : [])] };
+  return { model: 'myfpl-quality-v6', recommendation, estimated: true, formation: lineup.formation, forecast: round(lineup.total + score(captains[0])), xi: lineup.xi.map(describe), bench: bench.map(describe), captains: captains.map(describe), hold: { gain: 0, hit: 0 }, steady: best, chase, unknownPrices, warnings: ['Hold is preferred unless net forecast gain exceeds a precautionary margin: 1 point per move plus 2 per paid transfer. This policy is not a calibrated confidence interval.', 'Experimental estimates, not guaranteed points. Late news and rotation can change the outcome.', ...(unknownPrices.length ? ['Transfer comparisons exclude players whose selling prices have not been confirmed.'] : [])] };
 }
-module.exports = { expected, bestLineup, squadValid, plan };
+function transferMargin(count,freeTransfers){return count+2*Math.max(0,count-freeTransfers);}
+module.exports = { expected, bestLineup, squadValid, plan, transferMargin, historyShortlist };

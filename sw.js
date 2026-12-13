@@ -1,4 +1,4 @@
-const CACHE = "myfpl-trusted-signin-v74";
+const CACHE = "myfpl-quality-v75";
 const ASSETS = [
   "/",
   "/index.html",
